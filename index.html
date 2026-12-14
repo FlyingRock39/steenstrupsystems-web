@@ -87,7 +87,11 @@
 (function () {
   var TENANT = "947b4b61-10aa-4b0b-b03e-6b6196068740";
   var CLIENT = "ea69c3f2-ae93-426d-9497-111570e6caca";
-  var KNOWN_GROUPS = {}; // udfyldes med objekt-id -> navn, når gruppernes id'er er noteret
+  var KNOWN_GROUPS = {
+    "836eb147-58a3-4868-96a5-d5e5c7bae076": "AI-admins",
+    "b1c0f8bb-91ea-44e5-86f0-2ca7cd655ee2": "AI-ChatGPT-brugere",
+    "e7594cae-29ea-4700-87b1-6ea29c90386f": "AI-Claude-brugere"
+  };
 
   var redirect = location.origin + location.pathname.replace(/[^/]*$/, "");
   document.getElementById("c_redirect").textContent = redirect;
