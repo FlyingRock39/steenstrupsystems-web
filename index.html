@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steenstrup Systems – login-lab</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --text:#e2e8f0; --muted:#94a3b8;
+          --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; --blue:#3b82f6; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:28px 24px 12px; max-width:900px; margin:0 auto; }
+  header h1 { margin:0; font-size:28px; }
+  header p { margin:4px 0 0; color:var(--muted); }
+  main { max-width:900px; margin:0 auto; padding:12px 24px 48px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; }
+  .card h2 { margin:0 0 12px; font-size:18px; }
+  .status { display:flex; align-items:center; gap:12px; font-size:20px; font-weight:600; }
+  .dot { width:16px; height:16px; border-radius:50%; background:var(--muted); flex:none; }
+  .dot.ok { background:var(--ok); } .dot.bad { background:var(--bad); } .dot.warn { background:var(--warn); }
+  button { font:inherit; font-weight:600; padding:10px 18px; border-radius:8px; border:0; cursor:pointer; background:var(--blue); color:#fff; }
+  button.secondary { background:var(--line); }
+  .row { display:flex; gap:12px; flex-wrap:wrap; margin-top:12px; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  td { padding:8px 6px; border-top:1px solid var(--line); vertical-align:top; }
+  td:first-child { color:var(--muted); width:38%; }
+  code { font-family:Consolas, monospace; font-size:14px; word-break:break-all; }
+  .tag { display:inline-block; padding:2px 10px; border-radius:999px; font-size:13px; font-weight:600; margin:2px 4px 2px 0; }
+  .tag.g { background:#14532d; color:#bbf7d0; } .tag.x { background:#7f1d1d; color:#fecaca; }
+  .hidden { display:none; }
+  pre { background:#0b1220; border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; font-size:13px; max-height:320px; }
+  .err { color:#fecaca; background:#7f1d1d; border-radius:8px; padding:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Steenstrup Systems</h1>
+  <p>Login-lab: siden logger ind med Microsoft Entra ID og viser, hvad Entra sender med.</p>
+</header>
+<main>
+  <section class="card">
+    <div class="status"><span id="dot" class="dot"></span><span id="statusText">Ikke logget ind</span></div>
+    <div class="row">
+      <button id="btnLogin">Log ind med Entra</button>
+      <button id="btnLogout" class="secondary hidden">Log ud</button>
+    </div>
+    <div id="error" class="err hidden" style="margin-top:12px"></div>
+  </section>
+
+  <section id="who" class="card hidden">
+    <h2>Hvem er logget ind</h2>
+    <table>
+      <tr><td>Navn</td><td id="c_name">–</td></tr>
+      <tr><td>Brugernavn (UPN / preferred_username)</td><td><code id="c_upn">–</code></td></tr>
+      <tr><td>E-mail (email-claim)</td><td><code id="c_email">–</code></td></tr>
+      <tr><td>Bruger-id (oid)</td><td><code id="c_oid">–</code></td></tr>
+      <tr><td>Tenant (tid)</td><td><code id="c_tid">–</code></td></tr>
+      <tr><td>Logget ind kl.</td><td id="c_iat">–</td></tr>
+    </table>
+  </section>
+
+  <section id="groups" class="card hidden">
+    <h2>Grupper (groups-claim)</h2>
+    <div id="c_groups">–</div>
+    <p id="groupsNote" style="color:var(--muted);font-size:14px;margin:10px 0 0"></p>
+  </section>
+
+  <section id="claims" class="card hidden">
+    <h2>Alle claims i id-tokenet</h2>
+    <pre id="c_raw"></pre>
+  </section>
+
+  <section class="card">
+    <h2>Opsætning</h2>
+    <table>
+      <tr><td>Tenant</td><td><code>947b4b61-10aa-4b0b-b03e-6b6196068740</code> (Default Directory, steenstrupsystems.dk)</td></tr>
+      <tr><td>App-registrering</td><td>Steenstrup Systems web (lab), SPA, client-id <code>ea69c3f2-ae93-426d-9497-111570e6caca</code></td></tr>
+      <tr><td>Redirect URI</td><td><code id="c_redirect"></code></td></tr>
+      <tr><td>Bibliotek</td><td>MSAL.js (msal-browser), authorization code flow med PKCE, kun id-token og User.Read</td></tr>
+    </table>
+  </section>
+</main>
+
+<script src="https://alcdn.msauth.net/browser/2.38.4/js/msal-browser.min.js"></script>
+<script>
+(function () {
+  var TENANT = "947b4b61-10aa-4b0b-b03e-6b6196068740";
+  var CLIENT = "ea69c3f2-ae93-426d-9497-111570e6caca";
+  var KNOWN_GROUPS = {}; // udfyldes med objekt-id -> navn, når gruppernes id'er er noteret
+
+  var redirect = location.origin + location.pathname.replace(/[^/]*$/, "");
+  document.getElementById("c_redirect").textContent = redirect;
+
+  if (!window.msal) { showError("MSAL kunne ikke hentes (CDN-blokering?)."); return; }
+
+  var app = new msal.PublicClientApplication({
+    auth: { clientId: CLIENT, authority: "https://login.microsoftonline.com/" + TENANT, redirectUri: redirect },
+    cache: { cacheLocation: "sessionStorage" }
+  });
+  var scopes = ["openid", "profile", "email", "User.Read"];
+
+  function $(id) { return document.getElementById(id); }
+  function show(id, on) { $(id).classList.toggle("hidden", !on); }
+  function showError(msg) { $("error").textContent = msg; show("error", true); $("dot").className = "dot bad"; $("statusText").textContent = "Fejl ved login"; }
+
+  function render(account) {
+    var c = account.idTokenClaims || {};
+    $("dot").className = "dot ok";
+    $("statusText").textContent = "Logget ind via Entra";
+    show("btnLogin", false); show("btnLogout", true); show("error", false);
+    $("c_name").textContent = c.name || "–";
+    $("c_upn").textContent = c.preferred_username || account.username || "–";
+    $("c_email").textContent = c.email || "(ingen email-claim – tjek Token configuration)";
+    $("c_oid").textContent = c.oid || "–";
+    $("c_tid").textContent = c.tid || "–";
+    $("c_iat").textContent = c.iat ? new Date(c.iat * 1000).toLocaleString("da-DK") : "–";
+    var g = c.groups || [];
+    var box = $("c_groups"); box.innerHTML = "";
+    if (g.length === 0) {
+      box.innerHTML = '<span class="tag x">ingen groups-claim</span>';
+      $("groupsNote").textContent = "Tilføj 'groups' under Token configuration i app-registreringen, eller brugeren er ikke i nogen gruppe.";
+    } else {
+      g.forEach(function (id) {
+        var s = document.createElement("span"); s.className = "tag g";
+        s.textContent = KNOWN_GROUPS[id] ? KNOWN_GROUPS[id] + " (" + id.slice(0, 8) + "…)" : id;
+        box.appendChild(s);
+      });
+      $("groupsNote").textContent = g.length + " gruppe(r). Entra sender objekt-id'er, ikke navne.";
+    }
+    $("c_raw").textContent = JSON.stringify(c, null, 2);
+    show("who", true); show("groups", true); show("claims", true);
+  }
+
+  $("btnLogin").onclick = function () { app.loginRedirect({ scopes: scopes }); };
+  $("btnLogout").onclick = function () { app.logoutRedirect({ postLogoutRedirectUri: redirect }); };
+
+  app.handleRedirectPromise().then(function (res) {
+    var account = (res && res.account) || app.getAllAccounts()[0];
+    if (account) render(account);
+  }).catch(function (e) { showError(e.errorCode ? e.errorCode + ": " + e.errorMessage : String(e)); });
+})();
+</script>
+</body>
+</html>
